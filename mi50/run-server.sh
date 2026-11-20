@@ -41,7 +41,7 @@ exec "$BIN" -m "$M/Qwen3.8-27B-Q8_0.gguf" --mmproj "$M/mmproj-Qwen3.8-27B-Q8_0.g
   --load-mode none --alias Qwen3.8-27B --jinja \
   --chat-template-kwargs "{\"reasoning_effort\":\"${EFFORT:-medium}\"}" --reasoning on --reasoning-budget "${THINK:-8192}" \
   --temp 0.6 --top-p 0.95 --top-k 20 --min-p 0.0 \
-  -fa on -ngl 999 -b 2048 -ub "${UB:-384}" --ctx-checkpoints "${CKPT:-6}" --cache-ram "${CACHE_RAM:-4096}" \
+  -fa on -ngl 999 -b 2048 -ub "${UB:-384}" --ctx-checkpoints "${CKPT:-6}" --cache-ram "${CACHE_RAM:-$([ -n "$RT" ] && echo 8192 || echo 4096)}" \
   --device ROCm0,ROCm1 -sm "$SM" -mg 0 --pipeline-parallel off \
   --parallel "${NP:-2}" -c "${CTX:-409600}" --host "${HOST:-127.0.0.1}" --port "${PORT:-8080}" \
   "${SPEC[@]}" "$@"

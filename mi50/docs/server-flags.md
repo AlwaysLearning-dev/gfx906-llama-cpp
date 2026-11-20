@@ -46,7 +46,7 @@ Building one tool on its own can relink the shared libraries, so `build.sh` buil
 | `-fa on -ngl 999` | | Flash attention, all layers on GPU |
 | `-b 2048 -ub 384` | | `-ub 1024` cut prefill 20% and left GPU0 with no headroom |
 | `--ctx-checkpoints 6` | | Resume points for the hybrid (gated delta-net) layers, kept in host RAM at about 330 MB each. One is added per turn of a conversation. With the default of 30, a long agent session held about 10 GB per slot and the server was killed for running out of host memory (see below) |
-| `--cache-ram 4096` | | Host RAM limit (MiB) for saved conversations of idle slots. The default is 8192 |
+| `--cache-ram 4096` | | Host RAM limit (MiB) for saved conversations of idle slots. The default is 8192. `run-server.sh` uses 8192 when the ROCm 7.2.4 runtime libraries are present (no leak) and 4096 otherwise; set `CACHE_RAM` to change it |
 | `--device ROCm0,ROCm1 -sm tensor` | | Tensor split across both cards |
 | `-mg 0 --pipeline-parallel off` | | Main GPU 0, no pipeline parallelism |
 | `-md <drafter>` | | DFlash2 drafter |
@@ -80,7 +80,10 @@ only cost anything when a client rewrites old parts of a conversation: the serve
 A conversation that loses its slot to another client is kept in the prompt cache and restored when it returns, but
 only if it fits: at about 73 MiB per 1,000 tokens a 53k-token conversation is 3.9 GB, so with `--cache-ram 4096` a few
 small requests in between push it out and its next turn re-reads everything (141 s here). With `--cache-ram 8192` the
-same conversation came back in 3 s. Raise it only if the host has the RAM to spare. A client can also keep its slot by
+same conversation came back in 3 s. Raise it only if the host has the RAM to spare: size it for the longest
+conversation a client may reach (8192 for about 100k tokens, 12288 for a client capped at 128k; a 157k-token
+conversation was 11.1 GB). The log line `prompt state size ... exceeds cache size limit` marks a conversation that was
+dropped. See "Full re-reads in agent sessions" in the main README. A client can also keep its slot by
 sending `"id_slot": N` in the request body (chat completions and `/v1/messages`); the request then waits for that slot.
 
 ## Environment

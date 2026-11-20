@@ -209,6 +209,32 @@ sudo, the system ROCm stays 7.1.1); `mi50/run-server.sh` uses them when the fold
 recording off. Five workarounds inside the 7.1.1 runtime did not release the memory; they are in the
 [optimization log](mi50/docs/optimization-log.md).
 
+### Full re-reads in agent sessions (2026-11-20)
+
+A coding agent (omp) working on one long conversation kept waiting 5 to 13 minutes while the server read the whole
+conversation again: four times in one session (60k to 98k tokens), four times in another (about 160k each). The
+server log and the agent's session file gave three causes and one bug.
+
+| Cause | What happens | Fix |
+|---|---|---|
+| Saved state larger than the prompt cache | The agent sends small side requests (captions and widgets for background jobs, summaries for compaction). With two slots they take the conversation's slot. The server keeps a displaced conversation only if its saved state fits `--cache-ram`: about 73 MiB per 1,000 tokens, so 5.0 GB at 60k, 7.3 GB at 98k, 11.1 GB at 157k. Over the limit it is dropped (`prompt state size ... exceeds cache size limit` in the log) and the next turn reads everything | `--cache-ram` sized for the longest conversation the agent is allowed to reach: 8192 for about 100k tokens, 12288 for a 128k cap. Possible on a 30 GB host since the [runtime leak](#host-memory-leak-in-the-rocm-711-runtime-2026-11-18) is gone |
+| The agent's side requests | Two extra requests to the main model for every background job | In the agent's settings: `async.widgets: false` |
+| Compaction that stores history as images | omp's default method on a model with vision archives old history as bitmap images. A screenshot read later changed the prompt at the first of those images (14% into a 98k-token conversation) and everything after it was read again; that compaction had also dropped 230,000 characters | `compaction.methodOrder: [soft]` (a text summary written by the model) and `compaction.thresholdTokens: 128000` so the conversation stays inside the cache |
+| Bug: image on the second slot | An image request on slot 1 failed with HTTP 500 (`failed to process speculative batch`) whenever slot 0 held a longer conversation: the drafter's zero-fill for the image span built its batch without sequence ids, so it was checked against slot 0's positions | Fixed in `common/speculative.cpp` |
+
+Measured after the fixes: a 50.5k-token conversation displaced by two concurrent side requests continued after reading
+20 tokens in 2 s (before: 179 s for 60k); a 1568x882 image on slot 1 while slot 0 held 25.7k tokens was answered in
+5.6 s. In a scripted agent session with the two settings there were no widget requests, compaction used the text
+method, and reading an image after it cost 1,409 tokens. `mi50/tools/slottest/evict-test.py` repeats the server-side
+test.
+
+Two things to expect. A text summary is written by the model in the background shortly before the threshold, so the
+session shares the GPUs for a few minutes around each compaction. And the cache holds one conversation of the capped
+size: two large sessions that displace each other still re-read.
+
+The agent's own speed figure is the reply's tokens divided by the whole turn, prompt reading included, so short
+tool-call turns show 20 to 30 tokens/s while the server writes at 45 to 55.
+
 ### Long conversations and host memory (2026-11-17)
 
 One slot grown step by step to 171k tokens, drafter on, prose replies (code is faster at every size):
