@@ -5,9 +5,12 @@
 // repacked in place on the device the first time a graph uses it as src0 of MUL_MAT.
 //   GGML_CUDA_Q8_REPACK=0   turn the repack off (default on, gfx906 only)
 //   GGML_CUDA_RP_SPLIT=0    9-16 token batches: use the tiled kernel instead of two mat-vec launches
+//   GGML_CUDA_Q8_T64=1      eligible weights (rows a multiple of 64) use the 64-row tile layout and kernels of
+//                           mmvq-q8-tiles.cu (from rayakame/llama.cpp-gfx906) instead of the two-plane layout
 #include "rp.cuh"
 #include "rp-common.cuh"
 #include "rp-kernels.cuh"
+#include "mmvq-q8-tiles.cuh"
 #include "quantize.cuh"
 #include "mmq.cuh"
 #include "ggml-backend-impl.h"
@@ -26,6 +29,7 @@ struct rp_registry {
     std::unordered_set<const void *> canonical;          // must stay canonical (seen with another consumer)
     size_t n_bytes = 0;
     bool   logged  = false;
+    bool   logged_t64 = false;
 };
 // Device pointers are unique across GPUs in one process (unified addressing), so one registry serves all
 // devices, including virtual devices that share a physical GPU.
@@ -39,6 +43,11 @@ bool ggml_cuda_rp_enabled() {
     return on;
 }
 
+static bool rp_t64_enabled() {
+    static const bool on = []() { const char * e = getenv("GGML_CUDA_Q8_T64"); return e != nullptr && atoi(e) != 0; }();
+    return on;
+}
+
 bool ggml_cuda_rp_is_repacked(int device, const ggml_tensor * t) {
     if (t == nullptr || t->type != GGML_TYPE_Q8_0 || t->view_src != nullptr || !ggml_cuda_rp_enabled()) {
         return false;
@@ -49,6 +58,7 @@ bool ggml_cuda_rp_is_repacked(int device, const ggml_tensor * t) {
 }
 
 void ggml_cuda_rp_buffer_freed(int device, const void * base, size_t size) {
+    ggml_cuda_q8_tiles_forget(base, size);
     rp_registry & r = g_rp_all; GGML_UNUSED(device);
     std::lock_guard<std::mutex> lock(r.mutex);
     const char * b = (const char *) base;
@@ -96,6 +106,9 @@ bool ggml_cuda_rp_get_tensor(const ggml_tensor * t, void * data, size_t offset, 
     }
     if (size == 0) {
         return true;
+    }
+    if (ggml_cuda_q8_tiles(t)) {
+        return ggml_cuda_q8_tiles_get(t, data, offset, size, (cudaStream_t) nullptr);
     }
     const size_t ne0 = t->ne[0], ne1 = t->ne[1];
     const size_t b0 = offset / 34, b1 = (offset + size + 33) / 34;
@@ -255,8 +268,18 @@ void ggml_cuda_rp_prepare_graph(ggml_backend_cuda_context & ctx, ggml_cgraph * c
                 continue;
             }
         }
-        rp_repack_in_place(ctx, w);
+        const bool t64 = rp_t64_enabled() && ggml_cuda_q8_tiles_eligible(w, ctx.device);
+        if (t64) {
+            ggml_cuda_q8_tiles_repack(w, ctx.stream());
+        } else {
+            rp_repack_in_place(ctx, w);
+        }
         std::lock_guard<std::mutex> lock(r.mutex);
+        if (t64 && !r.logged_t64) {
+            r.logged_t64 = true;
+            GGML_LOG_WARN("q8 repack: device %d uses 64-row tiles (first: %s, %lld x %lld)\n",
+                ctx.device, w->name, (long long) w->ne[0], (long long) w->ne[1]);
+        }
         r.repacked[w->data] = ggml_nbytes(w);
         r.n_bytes += ggml_nbytes(w);
         if (!r.logged) {
@@ -315,6 +338,26 @@ void ggml_cuda_mul_mat_repacked(ggml_backend_cuda_context & ctx,
     const int64_t ne12 = src1->ne[2];
     const int64_t ne13 = src1->ne[3];
     GGML_ASSERT(ne10 == ne00);
+
+    if (ggml_cuda_q8_tiles(src0)) {
+        GGML_ASSERT(ggml_cuda_q8_tiles_direct(src0));
+        // The mat-vec kernels (up to 16 columns) take batched inputs; the GEMM kernels take one matrix, and read
+        // the input only through the quantize step, which follows its strides.
+        if (ne11 <= 16 || (ne12 == 1 && ne13 == 1)) {
+            ggml_cuda_mul_mat_q8_tiles(ctx, src0, src1, dst);
+            return;
+        }
+        for (int64_t i3 = 0; i3 < ne13; i3++) {
+        for (int64_t i2 = 0; i2 < ne12; i2++) {
+            ggml_tensor x = *src1, y = *dst;
+            x.data = (char *) src1->data + i3 * src1->nb[3] + i2 * src1->nb[2];
+            y.data = (char *) dst->data  + i3 * dst->nb[3]  + i2 * dst->nb[2];
+            x.ne[2] = x.ne[3] = y.ne[2] = y.ne[3] = 1;
+            ggml_cuda_mul_mat_q8_tiles(ctx, src0, &x, &y);
+        }
+        }
+        return;
+    }
 
     cudaStream_t stream = ctx.stream();
     const uint8_t * w = (const uint8_t *) src0->data;
