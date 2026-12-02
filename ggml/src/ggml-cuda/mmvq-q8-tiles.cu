@@ -32,9 +32,10 @@ static constexpr int Q8T_SPLITK_MAX_SLOTS = 1024;
 // their kernels must not share counters); the kernels leave the counters at zero when they finish.
 static uint32_t * q8t_splitk_counters(ggml_backend_cuda_context & ctx) {
     static std::mutex m;
-    static std::map<const void *, uint32_t *> cnts;
+    // keyed by context and device: a later context can get the address of a freed one that was on the other card
+    static std::map<std::pair<const void *, int>, uint32_t *> cnts;
     std::lock_guard<std::mutex> lock(m);
-    uint32_t * & p = cnts[(const void *) &ctx];
+    uint32_t * & p = cnts[{ (const void *) &ctx, ctx.device }];
     if (p == nullptr) {
         const size_t bytes = (size_t) GGML_CUDA_MAX_STREAMS * Q8T_SPLITK_MAX_SLOTS * sizeof(uint32_t);
         if (cudaMalloc((void **) &p, bytes) != cudaSuccess) {
