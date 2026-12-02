@@ -3,10 +3,11 @@
 llama.cpp for **two AMD Instinct MI50 32 GB** cards (gfx906): Qwen3.8-27B at full **Q8_0** with a DFlash2
 speculative drafter and **tensor split** across both cards.
 
-> **This is the `dev_v2` branch:** everything in `dev` plus the Q8_0 weight repack, which makes prompt processing
-> **18-25% faster** (layout and kernels from [mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp)). **~58 tokens/s** average generation and
-> **~435 tokens/s** prompt processing (20k prompt), same quality. It is the recommended branch and the one the
-> reference box runs. Experiments that brought no gain are on [`dev_v3`](../../tree/dev_v3).
+> **This is the `dev_v2` branch:** everything in `dev` plus the Q8_0 weight repack (layout from
+> [mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp)) and, since 2026-12-01, the Q8_0 weights in 64-row tiles with the kernels from
+> [rayakame/llama.cpp-gfx906](https://github.com/rayakame/llama.cpp-gfx906). **~61 tokens/s** average generation (63 at 20k
+> context), **~485 tokens/s** prompt processing (20k prompt) and about 100 tokens/s in total with two users, same
+> quality. It is the recommended branch and the one the reference box runs. Experiments that brought no gain are on [`dev_v3`](../../tree/dev_v3).
 
 ## Which branch?
 
@@ -17,10 +18,10 @@ on the reference box.
 |---|---|---|---|---|---|
 | [`main`](../../tree/main) | first published state: tensor split, upstream prefill table, aligned Q8_0 reads | 49.6 | 43.0 | 344 | ~50 |
 | [`dev`](../../tree/dev) | `main` + faster verify kernel, two-user kernel, two-fan cooling | 58.1 | 50.4 | 346 | 63-65 |
-| [`dev_v2`](../../tree/dev_v2) | `dev` + Q8_0 weight repack, with the layout and kernels from [mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp); later also probabilistic draft sampling and faster slot switches (recommended) | 58.5 | 53.0 | **434** | 65-67 |
+| [`dev_v2`](../../tree/dev_v2) | `dev` + Q8_0 weight repack (layout from [mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp)), probabilistic draft sampling, faster slot switches and, since 2026-12-01, the Q8_0 weights in 64-row tiles with the kernels from [rayakame/llama.cpp-gfx906](https://github.com/rayakame/llama.cpp-gfx906) (recommended) | **61.2** | **63.0** | **485** | **~100** |
 | [`dev_v3`](../../tree/dev_v3) | `dev_v2` + experiments that brought no gain for this setup, kept for reference: chunked graph capture (off by default), a converter for AMD's MXFP4 files, upstream GCN tuning for the standard prompt path | as `dev_v2` | as `dev_v2` | as `dev_v2` | as `dev_v2` |
 
-- Pick **`dev_v2`** for the fastest build, above all for long prompts (coding agents, large contexts).
+- Pick **`dev_v2`** for the fastest build: against `dev`, generation at 20k context is 25% faster, prompt processing 40% faster, and two users get about 55% more in total.
 - Pick **`dev`** for the same generation speed without the weight repack.
 - **`dev_v3`** is `dev_v2` plus experiments; it is no faster for Q8_0. Its log lists what was tried.
 - Pick **`main`** for the smallest set of changes on top of milpster's fork.
@@ -56,6 +57,11 @@ gfx906-turbo starting point on the suite average.
 
 The `dev` column is from its own full check; the last column compares `dev` and `dev_v2` measured back to back in one
 session (the numbers in brackets), which is the fair comparison because speeds drift a few percent between sessions.
+
+The `dev_v2` column is the state of 2026-11-16 (greedy draft sampling, two-plane repack). With probabilistic draft
+sampling and the 64-row tiles (2026-12-01) the same tests give: suite average 61.2 (39/40), short prompt 68.1,
+20k context 63.0, 60k context 51.1, re-generating a file 87.4, two users about 100 in total (48-53 each), prompt
+processing 485 at 20k. Details under [Q8_0 weights in 64-row tiles](#q8_0-weights-in-64-row-tiles-2026-12-01).
 
 ### Tests behind the `dev` column (2026-11-16)
 
@@ -159,6 +165,13 @@ tiles-off build is 0.00060-0.00065 at batch widths 512, 100, 48, 12, 8, 5, 3, 2 
 and the tiles-off build against itself at another batch width gives 0.00066, so the difference is rounding order.
 Task suite 39/40 (the miss is the puzzle that also fails now and then on the older builds); the image-on-second-slot
 and displaced-conversation tests pass. Turn the tiles off with `GGML_CUDA_Q8_T64=0`.
+
+Fix of 2026-12-02: a program that frees a context and creates a new one (llama-bench does, between its tests)
+could abort with a GPU page fault, in 4 of 16 cycles of six contexts. The counters of the split-K kernels were looked
+up by context address alone, and a new context can get the address of a freed one on the other card. They are now
+keyed by context and device (0 of 16). A server creates its contexts once at start and was not affected.
+Also measured that day, with no gain (see the [log](mi50/docs/optimization-log.md)): that fork's fused gate/up/GLU
+kernel on the tiles, a build with ROCm 10.1, and the memory clock pinned at its top step.
 
 ### `dev_v2`: probabilistic draft sampling (2026-11-17)
 
@@ -305,7 +318,7 @@ box with the same model, DFlash2 drafter (depth 4) and settings. Speeds are toke
 |---|---|
 | `main` | first published state: tensor split, prefill table, aligned reads + docs |
 | **`dev`** | `main` + the verify kernel (**+9-11% generation**), the two-user kernel (**two users: +28-34% total**) and the two-fan cooling |
-| **`dev_v2`** | `dev` + the Q8_0 weight repack (**prompt processing +18-25%**): the current fastest build, in testing, with the full test results on this page |
+| **`dev_v2`** | `dev` + the Q8_0 weight repack (**prompt processing +18-25%**), probabilistic draft sampling, and the 64-row tiles (**generation +17-22%, two users +45%**): the current fastest build, with the full test results on this page |
 
 Each step was developed on its own `opt/<topic>` branch (`opt/a3-upstream-sync`, `opt/a2-mmvq-tune`,
 `opt/k1-verify-kernel_v4`, `opt/m1-two-user-batch_v6`). Those branches were folded into `main` and `dev` and are no
