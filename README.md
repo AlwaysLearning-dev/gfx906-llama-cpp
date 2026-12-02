@@ -39,19 +39,19 @@ Quality is the same on all of them: KLD 0.000596 against the gfx906-turbo baseli
 
 Same model (Qwen3.8-27B Q8_0), same settings and the same tests in every column. Speeds are tokens/s.
 
-| Test | gfx906-turbo, layer split, no drafter | milpster fork + DFlash2, layer split | `main`: + tensor split | `dev` | **`dev_v2`** | `dev_v2` vs `dev` (same session) |
-|---|---|---|---|---|---|---|
-| **Average over the 40-task suite** | 19.0 | 36.3 | 49.6 | 58.1 | **58.5** | same |
-| One user, short prompt | - | ~36 | 50.5 | 55.8 | **58.7** | same (58.1 -> 58.7) |
-| One user, 20k context | - | 30.5 | 43.0 | 50.4 | **53.0** | +6% (50.1 -> 53.0) |
-| One user, 60k context | - | 26.5 | 36.3 | 42.7 | **41.7** | same (42.5 -> 41.7) |
-| One user, re-generating an existing file | - | 43.7 | 62.8 | 69.9 | **72.6** | +3% (70.3 -> 72.6) |
-| Two users at once, total | - | ~36 (18 each) | ~50 (25 each) | 63-65 (31-34 each) | **65-67 (32-35 each)** | same |
-| Prompt processing, 20k-token prompt | - | - | 344 | 346 | **434** | **+25%** |
-| Prompt processing, 2.5k / 40k-token prompt | - | - | - | 309 / 282 | **366 / 341** | **+18% / +21%** |
-| Quality: KLD vs gfx906-turbo (lower is closer) | 0 (reference) | - | 0.000596 | 0.000596 | 0.000596 | same |
-| Quality: same top token as gfx906-turbo | 100% (reference) | - | 99.42% | 99.42% | 99.42% | same |
-| Quality: task suite score | 39/40 | 40/40 | 40/40 | 40/40 | 40/40 | same |
+| Test | gfx906-turbo, layer split, no drafter | milpster fork + DFlash2, layer split | `main`: + tensor split | `dev` | `dev_v2` on 2026-11-16 | **`dev_v2` now (2026-12-02)** | `dev_v2` on 2026-11-16 vs `dev` (same session) |
+|---|---|---|---|---|---|---|---|
+| **Average over the 40-task suite** | 19.0 | 36.3 | 49.6 | 58.1 | 58.5 | **75.1** | same |
+| One user, short prompt | - | ~36 | 50.5 | 55.8 | 58.7 | **76.8** | same (58.1 -> 58.7) |
+| One user, 20k context | - | 30.5 | 43.0 | 50.4 | 53.0 | **61.8** | +6% (50.1 -> 53.0) |
+| One user, 60k context | - | 26.5 | 36.3 | 42.7 | 41.7 | **52.8** | same (42.5 -> 41.7) |
+| One user, re-generating an existing file | - | 43.7 | 62.8 | 69.9 | 72.6 | **90.7** | +3% (70.3 -> 72.6) |
+| Two users at once, total | - | ~36 (18 each) | ~50 (25 each) | 63-65 (31-34 each) | 65-67 (32-35 each) | **110-120 (53-62 each)** | same |
+| Prompt processing, 20k-token prompt | - | - | 344 | 346 | 434 | **482** | **+25%** |
+| Prompt processing, 2.5k / 40k-token prompt | - | - | - | 309 / 282 | 366 / 341 | **460 / 370** | **+18% / +21%** |
+| Quality: KLD vs gfx906-turbo (lower is closer) | 0 (reference) | - | 0.000596 | 0.000596 | 0.000596 | see below | same |
+| Quality: same top token as gfx906-turbo | 100% (reference) | - | 99.42% | 99.42% | 99.42% | see below | same |
+| Quality: task suite score | 39/40 | 40/40 | 40/40 | 40/40 | 40/40 | see below | same |
 
 "-" = not measured for that setup. One-user rows are 3-seed averages with the drafter at depth 4. `dev_v2` is **3.1x** the
 gfx906-turbo starting point on the suite average.
@@ -59,10 +59,10 @@ gfx906-turbo starting point on the suite average.
 The `dev` column is from its own full check; the last column compares `dev` and `dev_v2` measured back to back in one
 session (the numbers in brackets), which is the fair comparison because speeds drift a few percent between sessions.
 
-The `dev_v2` column is the state of 2026-11-16 (greedy draft sampling, two-plane repack). With probabilistic draft
-sampling, the 64-row tiles (2026-12-01) and the merged recurrent-layer kernels (2026-12-02) the same tests give:
-suite average 75.1, short prompt 76.8, 20k context 61.8, 60k context 52.8, re-generating a file 90.7, two users
-110-120 in total (53-62 each), prompt processing 482 at 20k. For the tiles alone: suite average 71.4, short prompt
+The first `dev_v2` column is the state of 2026-11-16 (greedy draft sampling, two-plane repack), measured in the same
+session as `dev`. The second is the branch as it is now: probabilistic draft sampling, the 64-row tiles (2026-12-01)
+and the merged recurrent-layer kernels (2026-12-02); its output was checked against the build before each change
+(sections below), not again against gfx906-turbo. For the tiles alone: suite average 71.4, short prompt
 68.1, 20k context 63.0, 60k context 51.1, re-generating a file 87.4, two users about 100. The tokens/s of a single
 test moves by several percent with the text that happens to be generated, which is why the 20k figure is lower with
 the faster build; the time per drafter round is the like-for-like measure and is in the sections below. (This page
@@ -469,6 +469,12 @@ All are MIT licensed. The [LICENSE](LICENSE), [AUTHORS](AUTHORS) and [licenses/]
     `rp-common.cuh` / `rp-kernels.cuh` come from mx-llama.cpp): prompt processing +18-25%. With the repack on, 2-16
     token passes run mx-llama.cpp's mat-vec kernel in place of the verify and two-user kernels above, which stay
     as the path for `GGML_CUDA_Q8_REPACK=0`.
+  - **Q8_0 weights in 64-row tiles** (`ggml/src/ggml-cuda/mmvq-q8-tiles.cu` from rayakame/llama.cpp-gfx906, fed from
+    the repack step in `rp.cu`): generation with the drafter +17-22%, two users +45%, prompt processing +10%. With the
+    tiles on they replace the two-plane layout; `GGML_CUDA_Q8_T64=0` goes back to it.
+  - **Merged kernels for the small steps of the recurrent layers** (`ggml/src/ggml-cuda/gdn-fuse.cu`, written for this
+    fork) and one quantization per mat-vec input on the tiles: 4.5% less time per drafter round, +11% generation
+    without a drafter.
 - **One fix** in `src/llama-context.cpp`: the DFlash2 drafter's output-head mirror verified its copy with
   partial reads, which tensor-split buffers don't support, so `-sm tensor` with a drafter aborted at startup. It now
   verifies with one full read. Also available as [mi50/mirror-verify-tensor-split.patch](mi50/mirror-verify-tensor-split.patch).
