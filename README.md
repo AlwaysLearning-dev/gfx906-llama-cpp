@@ -15,10 +15,10 @@ on the reference box.
 |---|---|---|---|---|---|
 | [`main`](../../tree/main) | first published state: tensor split, upstream prefill table, aligned Q8_0 reads | 49.6 | 43.0 | 344 | ~50 |
 | [`dev`](../../tree/dev) | `main` + faster verify kernel, two-user kernel, two-fan cooling | 58.1 | 50.4 | 346 | 63-65 |
-| [`dev_v2`](../../tree/dev_v2) | `dev` + Q8_0 weight repack (layout from [mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp)), probabilistic draft sampling, faster slot switches and, since 2026-12-01, the Q8_0 weights in 64-row tiles with the kernels from [rayakame/llama.cpp-gfx906](https://github.com/rayakame/llama.cpp-gfx906) (recommended) | **61.2** | **63.0** | **485** | **~100** |
+| [`dev_v2`](../../tree/dev_v2) | `dev` + Q8_0 weight repack (layout from [mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp)), probabilistic draft sampling, faster slot switches and, since 2026-12-01, the Q8_0 weights in 64-row tiles with the kernels from [rayakame/llama.cpp-gfx906](https://github.com/rayakame/llama.cpp-gfx906); since 2026-12-02 merged kernels for the small steps of the recurrent layers (recommended) | **75.1** | **61.8** | **482** | **~110** |
 | [`dev_v3`](../../tree/dev_v3) | `dev_v2` + experiments that brought no gain for this setup, kept for reference: chunked graph capture (off by default), a converter for AMD's MXFP4 files, upstream GCN tuning for the standard prompt path | as `dev_v2` | as `dev_v2` | as `dev_v2` | as `dev_v2` |
 
-- Pick **`dev_v2`** for the fastest build: against `dev`, generation at 20k context is 25% faster, prompt processing 40% faster, and two users get about 55% more in total.
+- Pick **`dev_v2`** for the fastest build: against `dev`, the task suite runs 29% faster, prompt processing 39% faster, and two users get about 70% more in total.
 - Pick **`dev`** for the same generation speed without the weight repack.
 - **`dev_v3`** is `dev_v2` plus experiments; it is no faster for Q8_0. Its log lists what was tried.
 - Pick **`main`** for the smallest set of changes on top of milpster's fork.
