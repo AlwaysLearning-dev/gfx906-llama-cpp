@@ -15,17 +15,18 @@ on the reference box.
 |---|---|---|---|---|---|
 | [`main`](../../tree/main) | first published state: tensor split, upstream prefill table, aligned Q8_0 reads | 49.6 | 43.0 | 344 | ~50 |
 | [`dev`](../../tree/dev) | `main` + faster verify kernel, two-user kernel, two-fan cooling | 58.1 | 50.4 | 346 | 63-65 |
-| [`dev_v2`](../../tree/dev_v2) | `dev` + Q8_0 weight repack, with the layout and kernels from [mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp); later also probabilistic draft sampling and faster slot switches (recommended) | 58.5 | 53.0 | **434** | 65-67 |
+| [`dev_v2`](../../tree/dev_v2) | `dev` + Q8_0 weight repack (layout from [mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp)), probabilistic draft sampling, faster slot switches and, since 2026-12-01, the Q8_0 weights in 64-row tiles with the kernels from [rayakame/llama.cpp-gfx906](https://github.com/rayakame/llama.cpp-gfx906) (recommended) | **61.2** | **63.0** | **485** | **~100** |
 | [`dev_v3`](../../tree/dev_v3) | `dev_v2` + experiments that brought no gain for this setup, kept for reference: chunked graph capture (off by default), a converter for AMD's MXFP4 files, upstream GCN tuning for the standard prompt path | as `dev_v2` | as `dev_v2` | as `dev_v2` | as `dev_v2` |
 
-- Pick **`dev_v2`** for the fastest build, above all for long prompts (coding agents, large contexts).
+- Pick **`dev_v2`** for the fastest build: against `dev`, generation at 20k context is 25% faster, prompt processing 40% faster, and two users get about 55% more in total.
 - Pick **`dev`** for the same generation speed without the weight repack.
 - **`dev_v3`** is `dev_v2` plus experiments; it is no faster for Q8_0. Its log lists what was tried.
 - Pick **`main`** for the smallest set of changes on top of milpster's fork.
 
 Credit: the gfx906 kernels and DFlash2 come from [milpster/gfx906-llama-cpp](https://github.com/milpster/gfx906-llama-cpp),
 the base from [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp), and the weight repack in `dev_v2` from
-[mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp) (Q8_0 path contributed there by DENEB1312). Details under [Credit](#credit).
+[mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp) (Q8_0 path contributed there by DENEB1312). The 64-row Q8_0 tile
+kernels in `dev_v2` come from [rayakame/llama.cpp-gfx906](https://github.com/rayakame/llama.cpp-gfx906). Details under [Credit](#credit).
 
 Quality is the same on all of them: KLD 0.000596 against the gfx906-turbo baseline, same top token 99.42%, task suite
 40/40.
