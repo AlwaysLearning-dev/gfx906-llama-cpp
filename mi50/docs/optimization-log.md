@@ -82,6 +82,7 @@ Branch `dev` (everything kept so far; developed as `opt/m1-two-user-batch_v6`), 
 | 2026-10-19 | **milpster fork + DFlash2 drafter** (vs gfx906-turbo) | ~1.7-2x generation, same quality | **KEPT** | `main` |
 | 2026-10-12 | MXFP4 weights | +25% speed but worst quality tested (KLD ~0.05) | WORSE | - |
 | 2026-10 | Q6_K / Q4 weights | Q6_K no faster; Q4 faster but worse in real use | WORSE | - |
+| 2026-12-01 | **R2: Q8_0 weights in 64-row tiles** (layout and kernels of rayakame/llama.cpp-gfx906 v0.8.0 `mmvq-q8-tiles.cu`: mat-vec for 1-16 columns, mid-batch GEMM, 64x128 GEMM, split-K; ported behind the existing repack step, `GGML_CUDA_Q8_T64=0` turns it off. That fork itself aborts with `-sm tensor` and crashes with DFlash2; on one card its build measured tg 24.9 vs 22.4, pp512 450 vs 325, pp5 106 vs 68 against ours, and switching its tiles off put pp5 back at 71) | tensor split + drafter, tiles on vs off, same build and session: replay 87.4 vs 73.7, short 68.1 vs 57.4, 20k 63.0 vs 51.8, 60k 51.1 vs 43.8 t/s; two users about 100 vs 69 total; prompt at 20k 485 vs 440. llama-bench: pp512 550 vs 485, pp4096 576 vs 520, pp5 131 vs 111, pp8 173 vs 141, tg128 31.5 vs 32.5. KLD vs tiles off 0.00060-0.00065 at widths 512..1 (noise floor 0.00066), suite 39/40, image and eviction tests pass. Sweeps of split-K 1-4 and 2/4/8 waves for 1 and 5 columns found nothing better than the defaults | **kept, default on** | `mmvq-q8-tiles.cu`, `rp.cu` |
 
 ## Findings from the 2026-11-15 research round (measured on the live server)
 

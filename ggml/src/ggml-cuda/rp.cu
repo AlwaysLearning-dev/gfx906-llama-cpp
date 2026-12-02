@@ -5,8 +5,9 @@
 // repacked in place on the device the first time a graph uses it as src0 of MUL_MAT.
 //   GGML_CUDA_Q8_REPACK=0   turn the repack off (default on, gfx906 only)
 //   GGML_CUDA_RP_SPLIT=0    9-16 token batches: use the tiled kernel instead of two mat-vec launches
-//   GGML_CUDA_Q8_T64=1      eligible weights (rows a multiple of 64) use the 64-row tile layout and kernels of
-//                           mmvq-q8-tiles.cu (from rayakame/llama.cpp-gfx906) instead of the two-plane layout
+//   GGML_CUDA_Q8_T64=0      keep every weight in the two-plane layout. By default, weights whose row count is a
+//                           multiple of 64 use the 64-row tile layout and kernels of mmvq-q8-tiles.cu (from
+//                           rayakame/llama.cpp-gfx906); the rest use the two-plane layout
 #include "rp.cuh"
 #include "rp-common.cuh"
 #include "rp-kernels.cuh"
@@ -44,7 +45,7 @@ bool ggml_cuda_rp_enabled() {
 }
 
 static bool rp_t64_enabled() {
-    static const bool on = []() { const char * e = getenv("GGML_CUDA_Q8_T64"); return e != nullptr && atoi(e) != 0; }();
+    static const bool on = []() { const char * e = getenv("GGML_CUDA_Q8_T64"); return e == nullptr || atoi(e) != 0; }();
     return on;
 }
 

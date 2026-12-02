@@ -27,7 +27,8 @@ on the reference box.
 
 Credit: the gfx906 kernels and DFlash2 come from [milpster/gfx906-llama-cpp](https://github.com/milpster/gfx906-llama-cpp),
 the base from [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp), and the weight repack in `dev_v2` from
-[mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp) (Q8_0 path contributed there by DENEB1312). Details under [Credit](#credit).
+[mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp) (Q8_0 path contributed there by DENEB1312). The 64-row Q8_0 tile
+kernels come from [rayakame/llama.cpp-gfx906](https://github.com/rayakame/llama.cpp-gfx906). Details under [Credit](#credit).
 
 Quality is the same on all of them: KLD 0.000596 against the gfx906-turbo baseline, same top token 99.42%, task suite
 40/40.
@@ -134,6 +135,30 @@ from [mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp) (its `q8_repa
 | Quality: KLD / same top token / suite | 0.000596 / 99.42% / 40/40 | 0.000596 / 99.42% / 40/40 | same |
 
 VRAM use is unchanged (the repack is done in place). Turn it off with `GGML_CUDA_Q8_REPACK=0`.
+
+### Q8_0 weights in 64-row tiles (2026-12-01)
+
+The Q8_0 weights now use the 64-row tile layout and kernels from
+[rayakame/llama.cpp-gfx906](https://github.com/rayakame/llama.cpp-gfx906) v0.8.0 (`mmvq-q8-tiles.cu`, MIT), a fork tuned for
+one MI50. That fork does not run with tensor split or the DFlash2 drafter, so its tile code was ported into this tree
+and is fed from the existing repack step. Its fused gate/up step and its caches of quantized inputs are not ported.
+Same build, same session, tiles on against tiles off (the two-plane layout from mx-llama.cpp):
+
+| Test (tensor split, DFlash2 drafter, 3 seeds) | Tiles on | Tiles off | Change |
+|---|---|---|---|
+| Generation: replay / short / 20k / 60k | 87.4 / 68.1 / 63.0 / 51.1 t/s | 73.7 / 57.4 / 51.8 / 43.8 t/s | +19% / +19% / +22% / +17% |
+| Two users at once | 48-53 t/s each, about 100 total | 34-35 each, 69 total | +45% |
+| Prompt reading at 20k | 485 t/s | 440 t/s | +10% |
+| llama-bench, no drafter: pp512 / pp4096 | 550 / 576 t/s | 485 / 520 t/s | +13% / +11% |
+| llama-bench, no drafter: 5-token / 8-token batch | 131 / 173 t/s | 111 / 141 t/s | +17% / +23% |
+| llama-bench, no drafter: tg128 | 31.5 t/s | 32.5 t/s | -3% |
+
+The gain comes from the batches of 2 to 16 tokens, which is what every drafter round sends to the main model.
+Single-token generation without a drafter is slightly slower. Output check: KL divergence of the logits against the
+tiles-off build is 0.00060-0.00065 at batch widths 512, 100, 48, 12, 8, 5, 3, 2 and 1 (same top token 99.38-99.45%),
+and the tiles-off build against itself at another batch width gives 0.00066, so the difference is rounding order.
+Task suite 39/40 (the miss is the puzzle that also fails now and then on the older builds); the image-on-second-slot
+and displaced-conversation tests pass. Turn the tiles off with `GGML_CUDA_Q8_T64=0`.
 
 ### `dev_v2`: probabilistic draft sampling (2026-11-17)
 
@@ -359,6 +384,8 @@ This is not original llama.cpp work. Almost all of the code comes from these pro
 - **[mxxm-t/mx-llama.cpp](https://github.com/mxxm-t/mx-llama.cpp)**: the Q8_0 weight repack layout and its mat-vec and
   tiled kernels (`ggml/src/ggml-cuda/rp-common.cuh`, `rp-kernels.cuh`; the Q8_0 path there was contributed by
   DENEB1312). MIT licensed. Used on the `dev_v2` branch.
+- **[rayakame/llama.cpp-gfx906](https://github.com/rayakame/llama.cpp-gfx906)**: the 64-row tile layout for Q8_0
+  weights and its mat-vec and GEMM kernels (`ggml/src/ggml-cuda/mmvq-q8-tiles.cu`, from its v0.8.0). MIT licensed.
 
 All are MIT licensed. The [LICENSE](LICENSE), [AUTHORS](AUTHORS) and [licenses/](licenses/) are kept unchanged.
 
