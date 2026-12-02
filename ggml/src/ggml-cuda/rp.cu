@@ -12,6 +12,7 @@
 #include "rp-common.cuh"
 #include "rp-kernels.cuh"
 #include "mmvq-q8-tiles.cuh"
+#include "gdn-fuse.cuh"
 #include "quantize.cuh"
 #include "mmq.cuh"
 #include "ggml-backend-impl.h"
@@ -203,6 +204,9 @@ static int rp_ineligible_reason(const ggml_tensor * node, const ggml_tensor * w)
 
 static bool rp_eligible(int device, const ggml_tensor * node, const ggml_tensor * w) {
     GGML_UNUSED(device);
+    if (ggml_cuda_gdn_keeps_canonical(w)) {
+        return false;
+    }
     const int why = rp_ineligible_reason(node, w);
     static const bool dbg = getenv("GGML_CUDA_RP_DEBUG") != nullptr;
     if (dbg && why != 0 && w->type == GGML_TYPE_Q8_0) {
@@ -219,6 +223,7 @@ static bool rp_eligible(int device, const ggml_tensor * node, const ggml_tensor 
 // Runs before graph capture. Pass 1 pins every Q8_0 weight that has a consumer other than
 // MUL_MAT src0 to the canonical layout; pass 2 repacks the remaining MUL_MAT weights.
 void ggml_cuda_rp_prepare_graph(ggml_backend_cuda_context & ctx, ggml_cgraph * cgraph) {
+    ggml_cuda_q8_tiles_new_graph();
     {
         static const bool dbg = getenv("GGML_CUDA_RP_DEBUG") != nullptr;
         static int n = 0;

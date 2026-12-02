@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <tuple>
 #include <type_traits>
 
 // 64-row K-block slabs align wave64 loads to 128-byte cache lines.
@@ -27,6 +28,53 @@
 #if defined(GGML_USE_HIP)
 // --- port shims -------------------------------------------------------------------------------------------
 static void ggml_cuda_planes_bump_epoch() {}
+
+// Quantized activations of the last mat-vec input, kept so that the next mat-vec on the same input tensor in the
+// same graph evaluation skips its quantization kernel (q/k/v, gate/up and the GDN projections share their input).
+// One slot per backend context and stream. The buffer is never freed or moved: recorded graphs keep its address.
+// GGML_CUDA_Q8_T64_YCACHE=0 turns it off.
+static std::atomic<uint64_t> q8t_graph_epoch{1};
+void ggml_cuda_q8_tiles_new_graph() {
+    q8t_graph_epoch.fetch_add(1, std::memory_order_relaxed);
+}
+struct q8t_ycache_slot {
+    const ggml_tensor * src   = nullptr;
+    uint64_t            epoch = 0;
+    size_t              nbytes = 0;
+    char *              buf   = nullptr;
+    size_t              cap   = 0;
+};
+// returns the buffer for the quantized src1 and sets hit when it already holds it
+static char * q8t_ycache_get(ggml_backend_cuda_context & ctx, const ggml_tensor * src1, const size_t nbytes, bool & hit) {
+    static const bool on = []() { const char * e = getenv("GGML_CUDA_Q8_T64_YCACHE"); return e == nullptr || atoi(e) != 0; }();
+    hit = false;
+    if (!on) {
+        return nullptr;
+    }
+    static std::mutex m;
+    static std::map<std::tuple<const void *, int, int>, q8t_ycache_slot> slots;
+    std::lock_guard<std::mutex> lock(m);
+    q8t_ycache_slot & s = slots[{ (const void *) &ctx, ctx.device, ctx.curr_stream_no }];
+    const uint64_t epoch = q8t_graph_epoch.load(std::memory_order_relaxed);
+    if (s.buf != nullptr && s.src == src1 && s.epoch == epoch && s.nbytes == nbytes) {
+        hit = true;
+        return s.buf;
+    }
+    if (nbytes > s.cap) {
+        // a larger input than before: the old buffer stays allocated for the graphs that recorded it
+        const size_t cap = std::max(nbytes, (size_t) 1 << 20);
+        char * p = nullptr;
+        if (cudaMalloc((void **) &p, cap) != cudaSuccess) {
+            (void) cudaGetLastError();
+            s.src = nullptr;
+            return nullptr;
+        }
+        s.buf = p;
+        s.cap = cap;
+    }
+    s.src = src1; s.epoch = epoch; s.nbytes = nbytes;
+    return s.buf;
+}
 static constexpr int Q8T_SPLITK_MAX_SLOTS = 1024;
 // One zeroed counter block per backend context and stream (the target and the drafter can share a device, and
 // their kernels must not share counters); the kernels leave the counters at zero when they finish.
@@ -1981,8 +2029,12 @@ void ggml_cuda_mul_mat_q8_tiles(
         const size_t  nbytes_y    = (size_t) ne13 * ne12 * ne11 * (ne10_padded / QK8_1) * sizeof(block_q8_1);
 
         ggml_cuda_pool_alloc<char> y_tmp(ctx.pool());
-        char * y_q8 = y_tmp.alloc(nbytes_y);
-        {
+        bool   y_hit = false;
+        char * y_q8  = q8t_ycache_get(ctx, src1, nbytes_y, y_hit);
+        if (y_q8 == nullptr) {
+            y_q8 = y_tmp.alloc(nbytes_y);
+        }
+        if (!y_hit) {
             quantize_row_q8_1_cuda((const float *) src1->data, nullptr, y_q8, src0->type, ne10, s11, s12, s13,
                 ne10_padded, ne11, ne12, ne13, stream);
         }

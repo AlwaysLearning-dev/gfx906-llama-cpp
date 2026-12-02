@@ -21,3 +21,6 @@ bool   ggml_cuda_q8_tiles_uses_mv(const ggml_tensor * src0, int64_t ncols_dst);
 void   ggml_cuda_mul_mat_q8_tiles(
     ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst,
     const ggml_cuda_mm_fusion_args_host * fusion = nullptr);
+
+// Start of a graph evaluation: the cached quantized activations of earlier evaluations are no longer valid.
+void ggml_cuda_q8_tiles_new_graph();
